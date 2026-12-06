@@ -284,9 +284,7 @@ static NSData *TJLoadHookDylib(void) {
     TJTarAdd(dt, [NSString stringWithFormat:@"%@/%@.plist", dlDir, name], filterData, NO, 0644);
     TJTarAdd(dt, [NSString stringWithFormat:@"%@/%@.map.plist", dlDir, name], mapData, NO, 0644);
     // empty marker files: delete "<name>.swiftui" to switch the SwiftUI hook off,
-    // delete "<name>.learn" to stop recording untranslated text
     TJTarAdd(dt, [NSString stringWithFormat:@"%@/%@.swiftui", dlDir, name], [NSData data], NO, 0644);
-    TJTarAdd(dt, [NSString stringWithFormat:@"%@/%@.learn", dlDir, name], [NSData data], NO, 0644);
     NSData *dataGz = TJFinishTar(dt);
 
     // control.tar.gz
