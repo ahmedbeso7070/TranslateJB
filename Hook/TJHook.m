@@ -257,7 +257,8 @@ __attribute__((constructor)) static void TJInit(void) {
         }];
         gCache = [NSCache new];
         TJInstall();
-        if (gLearn) TJRecordMiss([NSString stringWithFormat:@"# loaded in %@ swiftui=%d mshook=%d",
-                                  [[NSBundle mainBundle] bundleIdentifier], gSwiftUI, orig_fs != NULL]);
+        if (gLearn) TJRecordMiss([NSString stringWithFormat:@"# loaded in %@ swiftui=%d mshook=%d map=%lu extra=%lu total=%lu",
+                                  [[NSBundle mainBundle] bundleIdentifier], gSwiftUI, orig_fs != NULL,
+                                  (unsigned long)d.count, (unsigned long)[extra count], (unsigned long)clean.count]);
     }
 }
