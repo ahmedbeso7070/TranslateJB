@@ -188,6 +188,97 @@ static TJMSHook TJFindMSHook(void) {
     return NULL;
 }
 
+#pragma mark - string drawing (what SwiftUI Text ends up calling, via UIFoundation)
+
+// The whole attributed string is replaced BEFORE UIFoundation lays it out, so measuring and
+// drawing both see the same (translated) text and no range can go out of bounds.
+static void TJNoteSel(const char *sel, id str) {
+    if (!gLearn) return;
+    NSString *plain = [str isKindOfClass:[NSAttributedString class]] ? [(NSAttributedString *)str string]
+                     : ([str isKindOfClass:[NSString class]] ? str : nil);
+    if (plain && TJHasCJK(plain)) TJRecordMiss([NSString stringWithFormat:@"# DRAW %s", sel]);
+}
+
+static void TJHookDrawing(void) {
+    Class A = [NSAttributedString class], S = [NSString class];
+    Method m;
+    SEL sel;
+
+    sel = @selector(boundingRectWithSize:options:context:);
+    if ((m = class_getInstanceMethod(A, sel))) {
+        CGRect (*o)(id, SEL, CGSize, NSInteger, id) = (CGRect (*)(id, SEL, CGSize, NSInteger, id))method_getImplementation(m);
+        method_setImplementation(m, imp_implementationWithBlock(^CGRect(id self, CGSize z, NSInteger op, id c) {
+            TJNoteSel("attr.boundingRect", self);
+            return o(TJTA(self), sel, z, op, c);
+        }));
+    }
+    sel = @selector(drawWithRect:options:context:);
+    if ((m = class_getInstanceMethod(A, sel))) {
+        void (*o)(id, SEL, CGRect, NSInteger, id) = (void (*)(id, SEL, CGRect, NSInteger, id))method_getImplementation(m);
+        method_setImplementation(m, imp_implementationWithBlock(^(id self, CGRect r, NSInteger op, id c) {
+            TJNoteSel("attr.drawWithRect", self);
+            o(TJTA(self), sel, r, op, c);
+        }));
+    }
+    sel = @selector(drawInRect:);
+    if ((m = class_getInstanceMethod(A, sel))) {
+        void (*o)(id, SEL, CGRect) = (void (*)(id, SEL, CGRect))method_getImplementation(m);
+        method_setImplementation(m, imp_implementationWithBlock(^(id self, CGRect r) {
+            TJNoteSel("attr.drawInRect", self);
+            o(TJTA(self), sel, r);
+        }));
+    }
+    sel = @selector(drawAtPoint:);
+    if ((m = class_getInstanceMethod(A, sel))) {
+        void (*o)(id, SEL, CGPoint) = (void (*)(id, SEL, CGPoint))method_getImplementation(m);
+        method_setImplementation(m, imp_implementationWithBlock(^(id self, CGPoint p) {
+            TJNoteSel("attr.drawAtPoint", self);
+            o(TJTA(self), sel, p);
+        }));
+    }
+    sel = @selector(size);
+    if ((m = class_getInstanceMethod(A, sel))) {
+        CGSize (*o)(id, SEL) = (CGSize (*)(id, SEL))method_getImplementation(m);
+        method_setImplementation(m, imp_implementationWithBlock(^CGSize(id self) {
+            TJNoteSel("attr.size", self);
+            return o(TJTA(self), sel);
+        }));
+    }
+    // NSString + attributes (UIKit category)
+    sel = @selector(sizeWithAttributes:);
+    if ((m = class_getInstanceMethod(S, sel))) {
+        CGSize (*o)(id, SEL, id) = (CGSize (*)(id, SEL, id))method_getImplementation(m);
+        method_setImplementation(m, imp_implementationWithBlock(^CGSize(id self, id a) {
+            TJNoteSel("str.sizeWithAttributes", self);
+            return o(TJT(self), sel, a);
+        }));
+    }
+    sel = @selector(drawInRect:withAttributes:);
+    if ((m = class_getInstanceMethod(S, sel))) {
+        void (*o)(id, SEL, CGRect, id) = (void (*)(id, SEL, CGRect, id))method_getImplementation(m);
+        method_setImplementation(m, imp_implementationWithBlock(^(id self, CGRect r, id a) {
+            TJNoteSel("str.drawInRect", self);
+            o(TJT(self), sel, r, a);
+        }));
+    }
+    sel = @selector(drawAtPoint:withAttributes:);
+    if ((m = class_getInstanceMethod(S, sel))) {
+        void (*o)(id, SEL, CGPoint, id) = (void (*)(id, SEL, CGPoint, id))method_getImplementation(m);
+        method_setImplementation(m, imp_implementationWithBlock(^(id self, CGPoint p, id a) {
+            TJNoteSel("str.drawAtPoint", self);
+            o(TJT(self), sel, p, a);
+        }));
+    }
+    sel = @selector(boundingRectWithSize:options:attributes:context:);
+    if ((m = class_getInstanceMethod(S, sel))) {
+        CGRect (*o)(id, SEL, CGSize, NSInteger, id, id) = (CGRect (*)(id, SEL, CGSize, NSInteger, id, id))method_getImplementation(m);
+        method_setImplementation(m, imp_implementationWithBlock(^CGRect(id self, CGSize z, NSInteger op, id a, id c) {
+            TJNoteSel("str.boundingRect", self);
+            return o(TJT(self), sel, z, op, a, c);
+        }));
+    }
+}
+
 #pragma mark - setup
 
 static void TJInstall(void) {
@@ -221,6 +312,7 @@ static void TJInstall(void) {
         }));
     }
     if (gSwiftUI) {
+        TJHookDrawing();
         TJMSHook hook = TJFindMSHook();
         if (hook) {
             hook((void *)CTFramesetterCreateWithAttributedString, (void *)my_fs, (void **)&orig_fs);
