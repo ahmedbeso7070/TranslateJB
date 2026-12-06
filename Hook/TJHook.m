@@ -128,8 +128,18 @@ static BOOL TJCallerIsSwiftUI(void *ret) {
     return dladdr(ret, &i) && i.dli_fname && strstr(i.dli_fname, "SwiftUI") != NULL;
 }
 
+// Learning mode only: which image calls CoreText with Chinese text (written once per image/function).
+static void TJNoteCT(const char *fn, CFAttributedStringRef a, void *ret) {
+    if (!gLearn || !a) return;
+    if (!TJHasCJK(((__bridge NSAttributedString *)a).string)) return;
+    Dl_info i;
+    const char *img = (dladdr(ret, &i) && i.dli_fname) ? i.dli_fname : "?";
+    TJRecordMiss([NSString stringWithFormat:@"# CT %s from %s", fn, img]);
+}
+
 static CTFramesetterRef (*orig_fs)(CFAttributedStringRef);
 static CTFramesetterRef my_fs(CFAttributedStringRef a) {
+    TJNoteCT("fs", a, __builtin_return_address(0));
     if (a && TJCallerIsSwiftUI(__builtin_return_address(0)))
         return orig_fs((__bridge CFAttributedStringRef)TJTA((__bridge NSAttributedString *)a));
     return orig_fs(a);
@@ -137,6 +147,7 @@ static CTFramesetterRef my_fs(CFAttributedStringRef a) {
 
 static CTLineRef (*orig_line)(CFAttributedStringRef);
 static CTLineRef my_line(CFAttributedStringRef a) {
+    TJNoteCT("line", a, __builtin_return_address(0));
     if (a && TJCallerIsSwiftUI(__builtin_return_address(0)))
         return orig_line((__bridge CFAttributedStringRef)TJTA((__bridge NSAttributedString *)a));
     return orig_line(a);
@@ -144,6 +155,7 @@ static CTLineRef my_line(CFAttributedStringRef a) {
 
 static CTTypesetterRef (*orig_ts)(CFAttributedStringRef);
 static CTTypesetterRef my_ts(CFAttributedStringRef a) {
+    TJNoteCT("ts", a, __builtin_return_address(0));
     if (a && TJCallerIsSwiftUI(__builtin_return_address(0)))
         return orig_ts((__bridge CFAttributedStringRef)TJTA((__bridge NSAttributedString *)a));
     return orig_ts(a);
@@ -151,6 +163,7 @@ static CTTypesetterRef my_ts(CFAttributedStringRef a) {
 
 static CTTypesetterRef (*orig_tso)(CFAttributedStringRef, CFDictionaryRef);
 static CTTypesetterRef my_tso(CFAttributedStringRef a, CFDictionaryRef o) {
+    TJNoteCT("tso", a, __builtin_return_address(0));
     if (a && TJCallerIsSwiftUI(__builtin_return_address(0)))
         return orig_tso((__bridge CFAttributedStringRef)TJTA((__bridge NSAttributedString *)a), o);
     return orig_tso(a, o);
