@@ -74,6 +74,20 @@ static NSData *TJDebDataTar(NSData *deb, NSString **err) {
     return result;
 }
 
+// Union of Substrate filters (Bundles/Executables/Classes lists), so a tweak that injects into
+// several apps (e.g. the app and Sileo) keeps all of them.
+static void TJMergeFilter(NSDictionary **dst, NSDictionary *src) {
+    NSMutableDictionary *m = [*dst mutableCopy] ?: [NSMutableDictionary dictionary];
+    for (NSString *k in src) {
+        id v = src[k];
+        if (![v isKindOfClass:[NSArray class]]) { if (!m[k]) m[k] = v; continue; }
+        NSMutableOrderedSet *u = [NSMutableOrderedSet orderedSetWithArray:m[k] ?: @[]];
+        [u addObjectsFromArray:v];
+        m[k] = u.array;
+    }
+    *dst = m;
+}
+
 // Fills strings and the target filter (a Substrate "Filter" dictionary).
 static BOOL TJScanSource(NSData *data, TJKind kind, NSMutableOrderedSet *strings,
                          NSDictionary **filter, NSString **errOut) {
@@ -87,10 +101,10 @@ static BOOL TJScanSource(NSData *data, TJKind kind, NSMutableOrderedSet *strings
             if (tj_zip_content(&z.items[i], &c, &cl) != 0) continue;
             NSData *cd = [NSData dataWithBytesNoCopy:c length:cl freeWhenDone:YES];
             NSArray *parts = path.pathComponents;
-            if (parts.count == 4 && [parts[3] isEqualToString:@"Info.plist"] && !*filter) {
+            if (parts.count == 4 && [parts[3] isEqualToString:@"Info.plist"]) {
                 NSDictionary *info = [NSPropertyListSerialization propertyListWithData:cd options:0 format:NULL error:nil];
                 NSString *bid = info[@"CFBundleIdentifier"];
-                if (bid.length) *filter = @{@"Bundles": @[bid]};
+                if (bid.length) TJMergeFilter(filter, @{@"Bundles": @[bid]});
             }
             TJCollectFile(path, cd, strings);
         }
@@ -110,16 +124,16 @@ static BOOL TJScanSource(NSData *data, TJKind kind, NSMutableOrderedSet *strings
             NSString *path = [NSString stringWithUTF8String:en->name] ?: @"";
             NSData *cd = [NSData dataWithBytesNoCopy:(void *)en->data length:en->size freeWhenDone:NO];
             NSString *lower = path.lowercaseString;
-            if ([lower containsString:@"library/mobilesubstrate/dynamiclibraries/"] && [lower hasSuffix:@".plist"] && !*filter) {
+            if ([lower containsString:@"library/mobilesubstrate/dynamiclibraries/"] && [lower hasSuffix:@".plist"]) {
                 NSDictionary *p = [NSPropertyListSerialization propertyListWithData:cd options:0 format:NULL error:nil];
-                if ([p[@"Filter"] isKindOfClass:[NSDictionary class]]) *filter = p[@"Filter"];
+                if ([p[@"Filter"] isKindOfClass:[NSDictionary class]]) TJMergeFilter(filter, p[@"Filter"]);
                 continue;
             }
             NSRange ar = [path rangeOfString:@".app/Info.plist"];
-            if (ar.location != NSNotFound && [path containsString:@"Applications/"] && !*filter) {
+            if (ar.location != NSNotFound && [path containsString:@"Applications/"]) {
                 NSDictionary *info = [NSPropertyListSerialization propertyListWithData:cd options:0 format:NULL error:nil];
                 NSString *bid = info[@"CFBundleIdentifier"];
-                if (bid.length) *filter = @{@"Bundles": @[bid]};
+                if (bid.length) TJMergeFilter(filter, @{@"Bundles": @[bid]});
             }
             TJCollectFile(path, cd, strings);
         }
