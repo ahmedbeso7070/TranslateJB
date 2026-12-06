@@ -25,5 +25,5 @@ include $(THEOS_MAKE_PATH)/aggregate.mk
 internal-stage::
 	$(ECHO_NOTHING)mkdir -p "$(THEOS_STAGING_DIR)/Applications/TranslateJB.app"$(ECHO_END)
 	$(ECHO_NOTHING)cp Info.plist "$(THEOS_STAGING_DIR)/Applications/TranslateJB.app/Info.plist"$(ECHO_END)
-	$(ECHO_NOTHING)cp AppIcon60x60@2x.png "$(THEOS_STAGING_DIR)/Applications/TranslateJB.app/AppIcon60x60@2x.png"
+	$(ECHO_NOTHING)cp AppIcon60x60@2x.png "$(THEOS_STAGING_DIR)/Applications/TranslateJB.app/AppIcon60x60@2x.png"$(ECHO_END)
 	$(ECHO_NOTHING)if [ -f "$(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/TJHook.dylib" ]; then cp "$(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/TJHook.dylib" "$(THEOS_STAGING_DIR)/Applications/TranslateJB.app/TJHook.dylib"; fi$(ECHO_END)
