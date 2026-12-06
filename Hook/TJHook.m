@@ -1,0 +1,263 @@
+// Generic runtime-translation hook. TranslateJB copies this dylib into every
+// generated tweak and writes "<name>.map.plist" (Chinese -> translation) next to it.
+// UIKit swizzles always. CoreText is hooked ONLY for calls coming from SwiftUI and
+// only when "<name>.swiftui" exists next to the dylib (delete that file to turn it
+// off): translating inside UIKit's own CoreText calls breaks its text ranges
+// (NSRangeException -> crash), SwiftUI builds its own layout from the string.
+// "<name>.learn" makes the hook list untranslated Chinese text in "<name>.missed.txt".
+#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
+#import <CoreText/CoreText.h>
+#import <objc/runtime.h>
+#import <dlfcn.h>
+
+static NSDictionary<NSString *, NSString *> *gMap;
+static NSArray<NSString *> *gKeys;      // longest first
+static NSCache *gCache;
+static BOOL gLearn;
+static NSArray<NSString *> *gMissedPaths;   // tried in order; first writable one wins
+static NSMutableSet<NSString *> *gMissedSeen;
+static dispatch_queue_t gMissedQ;
+
+static BOOL TJHasCJK(NSString *s);
+
+static void TJRecordMiss(NSString *s) {
+    if (!gLearn || !gMissedQ || s.length == 0 || s.length > 400) return;
+    dispatch_async(gMissedQ, ^{
+        if ([gMissedSeen containsObject:s]) return;
+        [gMissedSeen addObject:s];
+        NSString *line = [[[s stringByReplacingOccurrencesOfString:@"\n" withString:@"\\n"]
+                           stringByAppendingString:@"\n"] copy];
+        for (NSString *path in gMissedPaths) {
+            @try {
+                NSFileManager *fm = [NSFileManager defaultManager];
+                if (![fm fileExistsAtPath:path]) [fm createFileAtPath:path contents:nil attributes:nil];
+                NSFileHandle *h = [NSFileHandle fileHandleForWritingAtPath:path];
+                if (!h) continue;
+                [h seekToEndOfFile];
+                [h writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+                [h closeFile];
+                return;
+            } @catch (__unused id e) {}
+        }
+    });
+}
+
+static BOOL TJHasCJK(NSString *s) {
+    NSUInteger n = s.length;
+    for (NSUInteger i = 0; i < n; i++) {
+        unichar c = [s characterAtIndex:i];
+        if ((c >= 0x3400 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF)) return YES;
+    }
+    return NO;
+}
+
+static NSString *TJT(NSString *s) {
+    if (![s isKindOfClass:[NSString class]] || s.length == 0 || !gMap) return s;
+    if (!TJHasCJK(s)) return s;
+    NSString *cached = [gCache objectForKey:s];
+    if (cached) return cached;
+    NSString *r = gMap[s];
+    if (!r) {
+        r = s;
+        for (NSString *k in gKeys) {
+            if ([r rangeOfString:k].location != NSNotFound)
+                r = [r stringByReplacingOccurrencesOfString:k withString:gMap[k]];
+        }
+    }
+    [gCache setObject:r forKey:s];
+    if (TJHasCJK(r)) TJRecordMiss(s);
+    return r;
+}
+
+static NSAttributedString *TJTA(NSAttributedString *a) {
+    if (![a isKindOfClass:[NSAttributedString class]] || a.length == 0 || !gMap) return a;
+    if (!TJHasCJK(a.string)) return a;
+    NSMutableAttributedString *m = [a mutableCopy];
+    BOOL changed = NO;
+    for (NSString *k in gKeys) {
+        NSString *v = gMap[k];
+        NSUInteger from = 0;
+        while (from < m.length) {
+            NSRange r = [m.string rangeOfString:k options:0 range:NSMakeRange(from, m.length - from)];
+            if (r.location == NSNotFound) break;
+            [m replaceCharactersInRange:r withString:v];
+            from = r.location + v.length;
+            changed = YES;
+        }
+    }
+    if (TJHasCJK(m.string)) TJRecordMiss(a.string);
+    return changed ? m : a;
+}
+
+#pragma mark - swizzle helpers
+
+static void TJHookObj(Class c, SEL s) {                      // - (void)setX:(NSString *)
+    Method m = class_getInstanceMethod(c, s);
+    if (!m) return;
+    void (*orig)(id, SEL, id) = (void (*)(id, SEL, id))method_getImplementation(m);
+    method_setImplementation(m, imp_implementationWithBlock(^(id self, id v) {
+        orig(self, s, TJT(v));
+    }));
+}
+
+static void TJHookAttr(Class c, SEL s) {                     // - (void)setAttributedX:(NSAttributedString *)
+    Method m = class_getInstanceMethod(c, s);
+    if (!m) return;
+    void (*orig)(id, SEL, id) = (void (*)(id, SEL, id))method_getImplementation(m);
+    method_setImplementation(m, imp_implementationWithBlock(^(id self, id v) {
+        orig(self, s, TJTA(v));
+    }));
+}
+
+static void TJHookObjState(Class c, SEL s, BOOL attributed) { // - (void)setTitle:(id) forState:(NSUInteger)
+    Method m = class_getInstanceMethod(c, s);
+    if (!m) return;
+    void (*orig)(id, SEL, id, NSUInteger) = (void (*)(id, SEL, id, NSUInteger))method_getImplementation(m);
+    method_setImplementation(m, imp_implementationWithBlock(^(id self, id v, NSUInteger st) {
+        orig(self, s, attributed ? (id)TJTA(v) : (id)TJT(v), st);
+    }));
+}
+
+#pragma mark - CoreText (SwiftUI callers only)
+
+static BOOL gSwiftUI;
+
+static BOOL TJCallerIsSwiftUI(void *ret) {
+    Dl_info i;
+    return dladdr(ret, &i) && i.dli_fname && strstr(i.dli_fname, "SwiftUI") != NULL;
+}
+
+static CTFramesetterRef (*orig_fs)(CFAttributedStringRef);
+static CTFramesetterRef my_fs(CFAttributedStringRef a) {
+    if (a && TJCallerIsSwiftUI(__builtin_return_address(0)))
+        return orig_fs((__bridge CFAttributedStringRef)TJTA((__bridge NSAttributedString *)a));
+    return orig_fs(a);
+}
+
+static CTLineRef (*orig_line)(CFAttributedStringRef);
+static CTLineRef my_line(CFAttributedStringRef a) {
+    if (a && TJCallerIsSwiftUI(__builtin_return_address(0)))
+        return orig_line((__bridge CFAttributedStringRef)TJTA((__bridge NSAttributedString *)a));
+    return orig_line(a);
+}
+
+static CTTypesetterRef (*orig_ts)(CFAttributedStringRef);
+static CTTypesetterRef my_ts(CFAttributedStringRef a) {
+    if (a && TJCallerIsSwiftUI(__builtin_return_address(0)))
+        return orig_ts((__bridge CFAttributedStringRef)TJTA((__bridge NSAttributedString *)a));
+    return orig_ts(a);
+}
+
+static CTTypesetterRef (*orig_tso)(CFAttributedStringRef, CFDictionaryRef);
+static CTTypesetterRef my_tso(CFAttributedStringRef a, CFDictionaryRef o) {
+    if (a && TJCallerIsSwiftUI(__builtin_return_address(0)))
+        return orig_tso((__bridge CFAttributedStringRef)TJTA((__bridge NSAttributedString *)a), o);
+    return orig_tso(a, o);
+}
+
+typedef void (*TJMSHook)(void *symbol, void *replace, void **result);
+
+static TJMSHook TJFindMSHook(void) {
+    TJMSHook f = (TJMSHook)dlsym(RTLD_DEFAULT, "MSHookFunction");
+    if (f) return f;
+    const char *libs[] = {
+        "@loader_path/.jbroot/usr/lib/libsubstrate.dylib",
+        "/var/jb/usr/lib/libsubstrate.dylib",
+        "/usr/lib/libsubstrate.dylib",
+        "/var/jb/usr/lib/libellekit.dylib",
+        "/usr/lib/libellekit.dylib",
+    };
+    for (size_t i = 0; i < sizeof libs / sizeof libs[0]; i++) {
+        void *h = dlopen(libs[i], RTLD_LAZY);
+        if (h && (f = (TJMSHook)dlsym(h, "MSHookFunction"))) return f;
+    }
+    return NULL;
+}
+
+#pragma mark - setup
+
+static void TJInstall(void) {
+    // UIKit
+    TJHookObj([UILabel class], @selector(setText:));
+    TJHookAttr([UILabel class], @selector(setAttributedText:));
+    TJHookObjState([UIButton class], @selector(setTitle:forState:), NO);
+    TJHookObjState([UIButton class], @selector(setAttributedTitle:forState:), YES);
+    TJHookObj([UITextField class], @selector(setPlaceholder:));
+    TJHookAttr([UITextField class], @selector(setAttributedPlaceholder:));
+    TJHookObj([UINavigationItem class], @selector(setTitle:));
+    TJHookObj([UIViewController class], @selector(setTitle:));
+    TJHookObj([UITabBarItem class], @selector(setTitle:));
+    TJHookObj([UIAlertController class], @selector(setTitle:));
+    TJHookObj([UIAlertController class], @selector(setMessage:));
+
+    // UIAlertAction +actionWithTitle:style:handler:
+    Method am = class_getClassMethod([UIAlertAction class], @selector(actionWithTitle:style:handler:));
+    if (am) {
+        id (*orig)(id, SEL, id, NSInteger, id) = (id (*)(id, SEL, id, NSInteger, id))method_getImplementation(am);
+        method_setImplementation(am, imp_implementationWithBlock(^id(id self, id title, NSInteger st, id h) {
+            return orig(self, @selector(actionWithTitle:style:handler:), TJT(title), st, h);
+        }));
+    }
+    // Localized strings coming from the app's own .strings files
+    Method lm = class_getInstanceMethod([NSBundle class], @selector(localizedStringForKey:value:table:));
+    if (lm) {
+        id (*orig)(id, SEL, id, id, id) = (id (*)(id, SEL, id, id, id))method_getImplementation(lm);
+        method_setImplementation(lm, imp_implementationWithBlock(^id(id self, id k, id v, id t) {
+            return TJT(orig(self, @selector(localizedStringForKey:value:table:), k, v, t));
+        }));
+    }
+    if (gSwiftUI) {
+        TJMSHook hook = TJFindMSHook();
+        if (hook) {
+            hook((void *)CTFramesetterCreateWithAttributedString, (void *)my_fs, (void **)&orig_fs);
+            hook((void *)CTLineCreateWithAttributedString, (void *)my_line, (void **)&orig_line);
+            hook((void *)CTTypesetterCreateWithAttributedString, (void *)my_ts, (void **)&orig_ts);
+            hook((void *)CTTypesetterCreateWithAttributedStringAndOptions, (void *)my_tso, (void **)&orig_tso);
+        }
+    }
+}
+
+__attribute__((constructor)) static void TJInit(void) {
+    @autoreleasepool {
+        Dl_info info;
+        if (!dladdr((void *)&TJInit, &info) || !info.dli_fname) return;
+        NSString *path = [NSString stringWithUTF8String:info.dli_fname];
+        NSString *mapPath = [[path stringByDeletingPathExtension] stringByAppendingString:@".map.plist"];
+        NSString *base = [path stringByDeletingPathExtension];
+        NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:mapPath];
+        if (![d isKindOfClass:[NSDictionary class]] || d.count == 0) return;
+        NSMutableDictionary *clean = [NSMutableDictionary dictionary];
+        NSDictionary *extra = [NSDictionary dictionaryWithContentsOfFile:[base stringByAppendingString:@".extra.plist"]];
+        for (NSDictionary *src in @[d, [extra isKindOfClass:[NSDictionary class]] ? extra : @{}]) {
+            for (id k in src) {
+                id v = src[k];
+                if ([k isKindOfClass:[NSString class]] && [v isKindOfClass:[NSString class]] && [k length])
+                    clean[k] = v;
+            }
+        }
+        NSFileManager *fm = [NSFileManager defaultManager];
+        gSwiftUI = [fm fileExistsAtPath:[base stringByAppendingString:@".swiftui"]];
+        gLearn = [fm fileExistsAtPath:[base stringByAppendingString:@".learn"]];
+        if (gLearn) {
+            NSString *file = [[base lastPathComponent] stringByAppendingString:@".missed.txt"];
+            NSMutableArray *paths = [NSMutableArray array];
+            [paths addObject:[base stringByAppendingString:@".missed.txt"]];
+            [paths addObject:[@"/var/mobile/Documents" stringByAppendingPathComponent:file]];
+            NSArray *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+            if (docs.count) [paths addObject:[docs[0] stringByAppendingPathComponent:file]];
+            [paths addObject:[NSTemporaryDirectory() stringByAppendingPathComponent:file]];
+            gMissedPaths = paths;
+            gMissedSeen = [NSMutableSet set];
+            gMissedQ = dispatch_queue_create("tj.missed", DISPATCH_QUEUE_SERIAL);
+        }
+        gMap = clean;
+        gKeys = [clean.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+            return a.length < b.length ? NSOrderedDescending : (a.length > b.length ? NSOrderedAscending : NSOrderedSame);
+        }];
+        gCache = [NSCache new];
+        TJInstall();
+        if (gLearn) TJRecordMiss([NSString stringWithFormat:@"# loaded in %@ swiftui=%d mshook=%d",
+                                  [[NSBundle mainBundle] bundleIdentifier], gSwiftUI, orig_fs != NULL]);
+    }
+}

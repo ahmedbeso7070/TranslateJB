@@ -1,0 +1,9 @@
+Package: com.local.translatejb
+Name: TranslateJB
+Version: 0.1.0
+Architecture: iphoneos-arm64
+Description: Translates the app UI into English at display time.
+Maintainer: local
+Author: local
+Section: Tweaks
+Depends: mobilesubstrate

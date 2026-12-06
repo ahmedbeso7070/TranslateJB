@@ -1,0 +1,1 @@
+{ Filter = { Bundles = ( "com.local.translatejb.never-matches" ); }; }
