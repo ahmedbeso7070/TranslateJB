@@ -8,6 +8,9 @@ Translation engines (automatic fallback when a daily limit is reached): MyMemory
 
 ## Build
 
+On Github Actions : build
+
+
 On a device or Mac with the roothide fork of Theos:
 
     make package FINALPACKAGE=1
