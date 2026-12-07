@@ -6,10 +6,11 @@ static NSArray<NSString *> *TJErrorMarkers(void) {
              @"INVALID LANGPAIR", @"AMOUNT OF WORDS", @"PLEASE SELECT"];
 }
 
-typedef NS_ENUM(NSInteger, TJEngine) { TJEngineMyMemory = 0, TJEngineGoogle, TJEngineGoogle2, TJEngineCount };
+typedef NS_ENUM(NSInteger, TJEngine) { TJEngineMicrosoft = 0, TJEngineMyMemory, TJEngineGoogle, TJEngineGoogle2, TJEngineCount };
 
 static NSString *TJEngineName(NSInteger e) {
     switch (e) {
+        case TJEngineMicrosoft: return @"Microsoft";
         case TJEngineMyMemory: return @"MyMemory";
         case TJEngineGoogle:   return @"Google";
         case TJEngineGoogle2:  return @"Google 2";
@@ -24,10 +25,40 @@ static NSString *TJGoogleLang(NSString *code) {
     return r.location == NSNotFound ? code : [code substringToIndex:r.location];
 }
 
+static NSString *TJCachePath(void) {
+    NSArray *d = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    return [(d.count ? d[0] : NSTemporaryDirectory()) stringByAppendingPathComponent:@"TranslateJB-cache.plist"];
+}
+
+// MyMemory codes -> Microsoft codes
+static NSString *TJMSLang(NSString *code) {
+    if ([code hasPrefix:@"zh"]) return @"zh-Hans";
+    NSRange r = [code rangeOfString:@"-"];
+    return r.location == NSNotFound ? code : [code substringToIndex:r.location];
+}
+
+// Synchronous HTTP helper: returns the body, sets *status (0 on a transport error).
+static NSData *TJFetch(NSURLRequest *req, NSInteger *status) {
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    __block NSData *body = nil;
+    __block NSInteger st = 0;
+    [[[NSURLSession sharedSession] dataTaskWithRequest:req
+        completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+            body = e ? nil : d;
+            st = [r isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)r).statusCode : 0;
+            dispatch_semaphore_signal(sem);
+        }] resume];
+    dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
+    if (status) *status = st;
+    return body;
+}
+
 @interface Translator ()
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *cache;
 @property (atomic) NSInteger engine;
 @property (atomic) int googleFails;
+@property (nonatomic, copy) NSString *msToken;
+@property (nonatomic) NSTimeInterval msTokenTime;
 @end
 
 @implementation Translator
@@ -35,6 +66,8 @@ static NSString *TJGoogleLang(NSString *code) {
 - (instancetype)init {
     if ((self = [super init])) {
         _cache = [NSMutableDictionary dictionary];
+        NSDictionary *saved = [NSDictionary dictionaryWithContentsOfFile:TJCachePath()];
+        if ([saved isKindOfClass:[NSDictionary class]]) [_cache addEntriesFromDictionary:saved];
     }
     return self;
 }
@@ -74,10 +107,112 @@ static NSString *TJGoogleLang(NSString *code) {
     return pieces;
 }
 
+- (void)saveCache {
+    NSDictionary *snap;
+    @synchronized (self) { snap = [self.cache copy]; }
+    [snap writeToFile:TJCachePath() atomically:YES];
+}
+
+// Microsoft Translator (the free "Edge" endpoint). Returns one translation per input, in order,
+// or nil when the engine is blocked / limited / unreachable.
+- (NSArray<NSString *> *)msTranslate:(NSArray<NSString *> *)texts from:(NSString *)from to:(NSString *)to {
+    for (int attempt = 0; attempt < 2; attempt++) {
+        NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+        if (!self.msToken || now - self.msTokenTime > 480) {
+            NSInteger st = 0;
+            NSMutableURLRequest *tr = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://edge.microsoft.com/translate/auth"]];
+            tr.timeoutInterval = 15;
+            NSData *td = TJFetch(tr, &st);
+            NSString *tok = td ? [[NSString alloc] initWithData:td encoding:NSUTF8StringEncoding] : nil;
+            if (st != 200 || tok.length < 20) return nil;
+            self.msToken = tok;
+            self.msTokenTime = now;
+        }
+        NSMutableArray *body = [NSMutableArray array];
+        for (NSString *t in texts) [body addObject:@{@"Text": t}];
+        NSData *json = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
+        NSString *u = [NSString stringWithFormat:
+            @"https://api-edge.cognitive.microsofttranslator.com/translate?from=%@&to=%@&api-version=3.0",
+            TJMSLang(from), TJMSLang(to)];
+        NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:u]];
+        req.HTTPMethod = @"POST";
+        req.HTTPBody = json;
+        req.timeoutInterval = 30;
+        [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+        [req setValue:[@"Bearer " stringByAppendingString:self.msToken] forHTTPHeaderField:@"Authorization"];
+        NSInteger st = 0;
+        NSData *d = TJFetch(req, &st);
+        if (st == 401) { self.msToken = nil; continue; }                 // token expired: fetch a new one
+        if (st == 429 || st == 403 || st == 503) return nil;
+        if (st != 200 || !d) return nil;
+        id j = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+        if (![j isKindOfClass:NSArray.class] || [(NSArray *)j count] != texts.count) return nil;
+        NSMutableArray *out = [NSMutableArray array];
+        for (id item in (NSArray *)j) {
+            NSArray *trs = [item isKindOfClass:NSDictionary.class] ? ((NSDictionary *)item)[@"translations"] : nil;
+            id first = ([trs isKindOfClass:NSArray.class] && trs.count) ? trs[0] : nil;
+            NSString *t = [first isKindOfClass:NSDictionary.class] ? ((NSDictionary *)first)[@"text"] : nil;
+            if (![t isKindOfClass:NSString.class]) return nil;
+            [out addObject:t];
+        }
+        return out;
+    }
+    return nil;
+}
+
+// One stage (from -> to) for many texts, in chunks; results go straight into the cache.
+- (void)batchStage:(NSArray<NSString *> *)texts from:(NSString *)from to:(NSString *)to {
+    NSMutableArray *todo = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set];
+    @synchronized (self) {
+        for (NSString *t in texts) {
+            if (![Translator hasCJK:t] && ![Translator hasLatin:t]) continue;
+            if ([seen containsObject:t]) continue;
+            [seen addObject:t];
+            if (!self.cache[[NSString stringWithFormat:@"%@|%@|%@", from, to, t]]) [todo addObject:t];
+        }
+    }
+    NSUInteger i = 0;
+    while (i < todo.count && self.engine == TJEngineMicrosoft && !self.cancelled) {
+        NSMutableArray *chunk = [NSMutableArray array];
+        NSUInteger chars = 0;
+        while (i < todo.count && chunk.count < 40 && chars + [todo[i] length] < 4500) {
+            chars += [todo[i] length];
+            [chunk addObject:todo[i++]];
+        }
+        if (chunk.count == 0) { [chunk addObject:todo[i++]]; }         // single very long text
+        NSArray *res = [self msTranslate:chunk from:from to:to];
+        if (!res) { [self engineExhausted:TJEngineMicrosoft]; break; }  // the per-text path takes over
+        @synchronized (self) {
+            for (NSUInteger k = 0; k < chunk.count; k++) {
+                NSString *r = [Translator sanitize:res[k]];
+                if (r.length) self.cache[[NSString stringWithFormat:@"%@|%@|%@", from, to, chunk[k]]] = r;
+            }
+        }
+    }
+}
+
+- (void)prefetch:(NSArray<NSString *> *)texts toArabic:(BOOL)ar {
+    NSMutableArray *glossed = [NSMutableArray array];
+    for (NSString *zh in texts) [glossed addObject:TJGlossaryApply(zh)];
+    [self batchStage:glossed from:@"zh-CN" to:@"en-GB"];
+    if (ar) {
+        NSMutableArray *en = [NSMutableArray array];
+        @synchronized (self) {
+            for (NSString *g in glossed) {
+                NSString *e = self.cache[[NSString stringWithFormat:@"zh-CN|en-GB|%@", g]];
+                if (e) [en addObject:e];
+            }
+        }
+        [self batchStage:en from:@"en-GB" to:@"ar-SA"];
+    }
+    [self saveCache];
+}
+
 - (NSString *)currentEngineName { return TJEngineName(self.engine); }
 
 - (void)resetEngines {
-    self.engine = TJEngineMyMemory;
+    self.engine = TJEngineMicrosoft;
     self.googleFails = 0;
     self.quotaExceeded = NO;
 }
@@ -100,8 +235,15 @@ static NSString *TJGoogleLang(NSString *code) {
     for (;;) {
         NSInteger e = self.engine;
         if (e >= TJEngineCount || self.cancelled) return s;
-        NSString *r = (e == TJEngineMyMemory) ? [self callMyMemory:s from:from to:to]
-                                              : [self callGoogle:s from:from to:to variant:(int)(e - TJEngineGoogle)];
+        NSString *r;
+        if (e == TJEngineMicrosoft) {
+            NSArray *one = [self msTranslate:@[s] from:from to:to];
+            r = (one.count == 1) ? [Translator sanitize:one[0]] : nil;
+        } else if (e == TJEngineMyMemory) {
+            r = [self callMyMemory:s from:from to:to];
+        } else {
+            r = [self callGoogle:s from:from to:to variant:(int)(e - TJEngineGoogle)];
+        }
         if (r) return r;
         [self engineExhausted:e];
     }

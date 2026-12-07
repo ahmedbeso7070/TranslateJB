@@ -237,6 +237,7 @@ static NSData *TJLoadHookDylib(void) {
         log([NSString stringWithFormat:@"  target: %@", filter]);
     }
 
+    [t prefetch:strings.array toArabic:arabic];   // one batch request instead of one per text
     NSMutableDictionary *map = [NSMutableDictionary dictionary];
     for (NSString *zh in strings) {
         if (t.cancelled || t.quotaExceeded) break;
@@ -333,6 +334,12 @@ static NSData *TJLoadHookDylib(void) {
                      installedPath:(NSString **)installed error:(NSError **)error {
     NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
     if (!text) { if (error) *error = TJTErr(@"the missed-text file is not UTF-8"); return nil; }
+    NSMutableArray *unesc = [NSMutableArray array];
+    for (NSString *raw in [text componentsSeparatedByString:@"\n"]) {
+        NSString *z = [raw stringByReplacingOccurrencesOfString:@"\\n" withString:@"\n"];
+        if (z.length && TJTHasCJK(z)) [unesc addObject:z];
+    }
+    [t prefetch:unesc toArabic:arabic];
     NSMutableDictionary *map = [NSMutableDictionary dictionary];
     for (NSString *raw in [text componentsSeparatedByString:@"\n"]) {
         if (t.cancelled || t.quotaExceeded) break;

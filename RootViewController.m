@@ -516,6 +516,7 @@ typedef NS_ENUM(NSInteger, TJSection) {
             }
         }
 
+        [t saveCache];
         [self appendLog:@"Finished."];
         dispatch_async(dispatch_get_main_queue(), ^{
             [self.progressView setProgress:1 animated:YES];

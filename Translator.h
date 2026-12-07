@@ -11,7 +11,12 @@
 @property (atomic, copy) void (^onEngineSwitch)(NSString *engineName);
 // Name of the engine in use right now.
 - (NSString *)currentEngineName;
-// Starts again from MyMemory (call before each run).
+// Translates many texts at once (Microsoft batch API) and fills the cache, so the per-text
+// calls that follow are instant. Safe to call with duplicates; falls back silently.
+- (void)prefetch:(NSArray<NSString *> *)texts toArabic:(BOOL)ar;
+// Writes the translation cache to disk (it is loaded again on the next launch).
+- (void)saveCache;
+// Starts again from the first engine (call before each run).
 - (void)resetEngines;
 - (NSString *)translate:(NSString *)text from:(NSString *)from to:(NSString *)to;
 // Chinese -> English (with the jailbreak glossary applied first), then English -> Arabic when `ar`.
