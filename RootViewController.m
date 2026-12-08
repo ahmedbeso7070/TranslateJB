@@ -33,6 +33,91 @@ typedef NS_ENUM(NSInteger, TJSection) {
 @property (nonatomic, strong) Translator *translator;
 @end
 
+#pragma mark - Start button cell
+
+// A rounded, inset "button" row for the Start section.
+@interface TJStartCell : UITableViewCell
+@property (nonatomic, strong) UIView *pill;
+@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UIImageView *iconView;
+@property (nonatomic, strong) UIActivityIndicatorView *spinner;
+- (void)configureWithTitle:(NSString *)title running:(BOOL)running ready:(BOOL)ready tint:(UIColor *)tint;
+@end
+
+@implementation TJStartCell
+
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    if ((self = [super initWithStyle:style reuseIdentifier:reuseIdentifier])) {
+        self.backgroundColor = UIColor.clearColor;
+        self.contentView.backgroundColor = UIColor.clearColor;
+        self.selectionStyle = UITableViewCellSelectionStyleNone;
+        self.separatorInset = UIEdgeInsetsMake(0, 10000, 0, 0);   // hide the separator
+
+        _pill = [UIView new];
+        _pill.translatesAutoresizingMaskIntoConstraints = NO;
+        _pill.layer.cornerRadius = 15;
+        _pill.layer.cornerCurve = kCACornerCurveContinuous;
+        [self.contentView addSubview:_pill];
+
+        _iconView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"play.fill"]];
+        _iconView.contentMode = UIViewContentModeScaleAspectFit;
+
+        _spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+        _spinner.hidesWhenStopped = YES;
+
+        _titleLabel = [UILabel new];
+        _titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+        _titleLabel.numberOfLines = 0;
+        _titleLabel.textAlignment = NSTextAlignmentCenter;
+
+        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[_iconView, _spinner, _titleLabel]];
+        row.translatesAutoresizingMaskIntoConstraints = NO;
+        row.axis = UILayoutConstraintAxisHorizontal;
+        row.alignment = UIStackViewAlignmentCenter;
+        row.spacing = 8;
+        [_pill addSubview:row];
+
+        NSLayoutConstraint *h = [_pill.heightAnchor constraintGreaterThanOrEqualToConstant:52];
+        [NSLayoutConstraint activateConstraints:@[
+            [_pill.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:6],
+            [_pill.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-6],
+            [_pill.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16],
+            [_pill.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16],
+            h,
+            [row.centerXAnchor constraintEqualToAnchor:_pill.centerXAnchor],
+            [row.topAnchor constraintGreaterThanOrEqualToAnchor:_pill.topAnchor constant:8],
+            [row.bottomAnchor constraintLessThanOrEqualToAnchor:_pill.bottomAnchor constant:-8],
+            [row.centerYAnchor constraintEqualToAnchor:_pill.centerYAnchor],
+            [row.leadingAnchor constraintGreaterThanOrEqualToAnchor:_pill.leadingAnchor constant:12],
+            [row.trailingAnchor constraintLessThanOrEqualToAnchor:_pill.trailingAnchor constant:-12],
+            [_iconView.widthAnchor constraintEqualToConstant:18],
+            [_iconView.heightAnchor constraintEqualToConstant:18],
+        ]];
+    }
+    return self;
+}
+
+- (void)configureWithTitle:(NSString *)title running:(BOOL)running ready:(BOOL)ready tint:(UIColor *)tint {
+    self.titleLabel.text = title;
+    UIColor *fg = ready ? UIColor.whiteColor : UIColor.secondaryLabelColor;
+    self.pill.backgroundColor = ready ? tint : UIColor.tertiarySystemFillColor;
+    self.titleLabel.textColor = fg;
+    self.iconView.tintColor = fg;
+    self.iconView.hidden = running;
+    self.spinner.color = UIColor.secondaryLabelColor;
+    if (running) [self.spinner startAnimating]; else [self.spinner stopAnimating];
+    self.pill.alpha = 1;
+}
+
+- (void)setHighlighted:(BOOL)highlighted animated:(BOOL)animated {
+    [super setHighlighted:highlighted animated:animated];
+    [UIView animateWithDuration:(animated ? 0.15 : 0) animations:^{
+        self.pill.alpha = highlighted ? 0.7 : 1;
+    }];
+}
+
+@end
+
 @implementation RootViewController
 
 - (instancetype)initWithStyle:(UITableViewStyle)style {
@@ -49,6 +134,14 @@ typedef NS_ENUM(NSInteger, TJSection) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    self.tableView.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 56;
+    self.tableView.separatorColor = UIColor.separatorColor;
+    self.view.tintColor = [UIColor colorWithRed:0.10
+                                          green:0.70
+                                           blue:0.68
+                                          alpha:1.0];
     [self.tableView registerClass:UITableViewCell.class forCellReuseIdentifier:@"cell"];
     UIBarButtonItem *gear = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"gearshape"]
                                                              style:UIBarButtonItemStylePlain
@@ -74,63 +167,130 @@ typedef NS_ENUM(NSInteger, TJSection) {
 }
 
 - (UIView *)buildHeader {
-    CGFloat w = MAX(self.view.bounds.size.width, 320);
-    UIView *h = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 200)];
-    h.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    CGFloat width = MAX(self.tableView.bounds.size.width, 320);
 
-    UIView *badge = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 72, 72)];
+    UIView *header = [[UIView alloc]
+        initWithFrame:CGRectMake(0, 0, width, 300)];
+    header.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+
+    UIView *card = [UIView new];
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    card.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    card.layer.cornerRadius = 24;
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    [header addSubview:card];
+
+    UIView *iconHolder = [UIView new];
+    iconHolder.translatesAutoresizingMaskIntoConstraints = NO;
+
+    UIView *badge = [UIView new];
     badge.translatesAutoresizingMaskIntoConstraints = NO;
     badge.layer.cornerRadius = 20;
     badge.layer.cornerCurve = kCACornerCurveContinuous;
     badge.layer.masksToBounds = YES;
-    CAGradientLayer *g = [CAGradientLayer layer];
-    g.frame = badge.bounds;
-    g.colors = @[(id)self.view.tintColor.CGColor, (id)UIColor.systemPurpleColor.CGColor];
-    g.startPoint = CGPointMake(0, 0);
-    g.endPoint = CGPointMake(1, 1);
-    [badge.layer addSublayer:g];
-    UIImageView *iv = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"character.bubble.fill"]];
-    iv.tintColor = UIColor.whiteColor;
-    iv.contentMode = UIViewContentModeScaleAspectFit;
-    iv.frame = CGRectMake(16, 16, 40, 40);
-    [badge addSubview:iv];
+    [iconHolder addSubview:badge];
+
+    CAGradientLayer *gradient = [CAGradientLayer layer];
+    gradient.frame = CGRectMake(0, 0, 72, 72);
+    gradient.colors = @[
+        (id)self.view.tintColor.CGColor,
+        (id)UIColor.systemPurpleColor.CGColor
+    ];
+    gradient.startPoint = CGPointMake(0, 0);
+    gradient.endPoint = CGPointMake(1, 1);
+    [badge.layer addSublayer:gradient];
+
+    UIImageView *icon = [[UIImageView alloc]
+        initWithImage:[UIImage systemImageNamed:@"character.bubble.fill"]];
+    icon.translatesAutoresizingMaskIntoConstraints = NO;
+    icon.tintColor = UIColor.whiteColor;
+    icon.contentMode = UIViewContentModeScaleAspectFit;
+    [badge addSubview:icon];
 
     UILabel *title = [UILabel new];
     title.text = TJString(@"app.title");
-    title.font = [UIFont systemFontOfSize:26 weight:UIFontWeightBold];
+    title.font = [UIFont systemFontOfSize:28 weight:UIFontWeightBold];
     title.textAlignment = NSTextAlignmentCenter;
+    title.numberOfLines = 0;
 
-    UILabel *sub = [UILabel new];
-    sub.text = TJString(@"hero.subtitle");
-    sub.font = [UIFont systemFontOfSize:14];
-    sub.textColor = UIColor.secondaryLabelColor;
-    sub.textAlignment = NSTextAlignmentCenter;
-    sub.numberOfLines = 0;
+    UILabel *subtitle = [UILabel new];
+    subtitle.text = TJString(@"hero.subtitle");
+    subtitle.font = [UIFont systemFontOfSize:14
+                                         weight:UIFontWeightRegular];
+    subtitle.textColor = UIColor.secondaryLabelColor;
+    subtitle.textAlignment = NSTextAlignmentCenter;
+    subtitle.numberOfLines = 0;
+    subtitle.preferredMaxLayoutWidth = width - 80;
 
-    self.progressView = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
+    UIButton *pickButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [pickButton setTitle:TJString(@"files.pick")
+               forState:UIControlStateNormal];
+    [pickButton setTitleColor:UIColor.whiteColor
+                    forState:UIControlStateNormal];
+    pickButton.titleLabel.font =
+        [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+    pickButton.backgroundColor = self.view.tintColor;
+    pickButton.layer.cornerRadius = 15;
+    pickButton.layer.cornerCurve = kCACornerCurveContinuous;
+    [pickButton addTarget:self
+                   action:@selector(pickFiles)
+         forControlEvents:UIControlEventTouchUpInside];
+
+    self.progressView = [[UIProgressView alloc]
+        initWithProgressViewStyle:UIProgressViewStyleDefault];
     self.progressView.hidden = !self.running;
-    self.progressView.translatesAutoresizingMaskIntoConstraints = NO;
+    self.progressView.progressTintColor = self.view.tintColor;
 
-    UIStackView *st = [[UIStackView alloc] initWithArrangedSubviews:@[badge, title, sub, self.progressView]];
-    st.axis = UILayoutConstraintAxisVertical;
-    st.alignment = UIStackViewAlignmentCenter;
-    st.spacing = 8;
-    [st setCustomSpacing:14 afterView:sub];
-    st.translatesAutoresizingMaskIntoConstraints = NO;
-    [h addSubview:st];
+    UIStackView *stack = [[UIStackView alloc]
+        initWithArrangedSubviews:@[
+            iconHolder, title, subtitle, pickButton, self.progressView
+        ]];
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.alignment = UIStackViewAlignmentFill;
+    stack.spacing = 12;
+    [stack setCustomSpacing:20 afterView:subtitle];
+    [stack setCustomSpacing:18 afterView:pickButton];
+    [card addSubview:stack];
+
     [NSLayoutConstraint activateConstraints:@[
+        [card.topAnchor constraintEqualToAnchor:header.topAnchor
+                                      constant:12],
+        [card.leadingAnchor constraintEqualToAnchor:header.leadingAnchor
+                                          constant:16],
+        [card.trailingAnchor constraintEqualToAnchor:header.trailingAnchor
+                                           constant:-16],
+
+        [stack.topAnchor constraintEqualToAnchor:card.topAnchor
+                                       constant:22],
+        [stack.leadingAnchor constraintEqualToAnchor:card.leadingAnchor
+                                           constant:20],
+        [stack.trailingAnchor constraintEqualToAnchor:card.trailingAnchor
+                                            constant:-20],
+        [stack.bottomAnchor constraintEqualToAnchor:card.bottomAnchor
+                                           constant:-22],
+
+        [iconHolder.heightAnchor constraintEqualToConstant:72],
         [badge.widthAnchor constraintEqualToConstant:72],
         [badge.heightAnchor constraintEqualToConstant:72],
-        [self.progressView.widthAnchor constraintEqualToConstant:220],
-        [st.topAnchor constraintEqualToAnchor:h.topAnchor constant:12],
-        [st.leadingAnchor constraintEqualToAnchor:h.leadingAnchor constant:24],
-        [st.trailingAnchor constraintEqualToAnchor:h.trailingAnchor constant:-24],
+        [badge.centerXAnchor constraintEqualToAnchor:iconHolder.centerXAnchor],
+        [badge.centerYAnchor constraintEqualToAnchor:iconHolder.centerYAnchor],
+
+        [icon.centerXAnchor constraintEqualToAnchor:badge.centerXAnchor],
+        [icon.centerYAnchor constraintEqualToAnchor:badge.centerYAnchor],
+        [icon.widthAnchor constraintEqualToConstant:40],
+        [icon.heightAnchor constraintEqualToConstant:40],
+
+        [pickButton.heightAnchor constraintEqualToConstant:52]
     ]];
-    CGFloat height = [st systemLayoutSizeFittingSize:CGSizeMake(w - 48, 0)
-                       withHorizontalFittingPriority:UILayoutPriorityRequired
-                             verticalFittingPriority:UILayoutPriorityFittingSizeLevel].height + 24;
-    h.frame = CGRectMake(0, 0, w, height);
-    return h;
+
+    CGFloat cardHeight =
+        [card systemLayoutSizeFittingSize:CGSizeMake(width - 32, 0)
+           withHorizontalFittingPriority:UILayoutPriorityRequired
+                 verticalFittingPriority:UILayoutPriorityFittingSizeLevel].height;
+
+    header.frame = CGRectMake(0, 0, width, cardHeight + 24);
+    return header;
 }
 
 - (void)copyWholeLog {
@@ -213,6 +373,16 @@ typedef NS_ENUM(NSInteger, TJSection) {
         oc.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
         return oc;
     }
+    if (indexPath.section == TJSectionStart) {
+        TJStartCell *sc = [tableView dequeueReusableCellWithIdentifier:@"start"];
+        if (!sc) sc = [[TJStartCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"start"];
+        BOOL ready = !(self.running || self.files.count == 0);
+        [sc configureWithTitle:self.running ? TJString(@"start.running") : TJString(@"start")
+                       running:self.running
+                         ready:ready
+                          tint:self.view.tintColor];
+        return sc;
+    }
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"cell" forIndexPath:indexPath];
     cell.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
     cell.textLabel.text = nil;
@@ -222,49 +392,55 @@ typedef NS_ENUM(NSInteger, TJSection) {
     cell.textLabel.font = [UIFont systemFontOfSize:15];
     cell.textLabel.textColor = UIColor.labelColor;
     cell.textLabel.textAlignment = NSTextAlignmentNatural;
+    cell.imageView.image = nil;
+    cell.imageView.tintColor = self.view.tintColor;
+    cell.selectionStyle = UITableViewCellSelectionStyleDefault;
 
     switch (indexPath.section) {
         case TJSectionFiles: {
             if (indexPath.row == 0) {
                 cell.textLabel.text = TJString(@"files.pick");
                 cell.textLabel.textColor = self.view.tintColor;
+                cell.textLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+                cell.imageView.image = [UIImage systemImageNamed:@"plus.circle.fill"];
             } else if (indexPath.row <= (NSInteger)self.files.count) {
                 cell.textLabel.text = self.files[indexPath.row - 1].lastPathComponent;
                 cell.textLabel.font = [UIFont monospacedSystemFontOfSize:14 weight:UIFontWeightRegular];
             } else {
                 cell.textLabel.text = TJString(@"files.clear");
                 cell.textLabel.textColor = UIColor.systemRedColor;
+                cell.imageView.image = [UIImage systemImageNamed:@"trash"];
+                cell.imageView.tintColor = UIColor.systemRedColor;
             }
             break;
         }
         case TJSectionOptions: {
             UISwitch *sw = [UISwitch new];
+            sw.onTintColor = self.view.tintColor;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
             if (indexPath.row == 0) {
                 sw.on = self.englishOnly;
                 [sw addTarget:self action:@selector(toggleEnglish:) forControlEvents:UIControlEventValueChanged];
                 cell.textLabel.text = TJString(@"option.englishOnly");
+                cell.imageView.image = [UIImage systemImageNamed:@"textformat.abc"];
             } else if (indexPath.row == 1) {
                 sw.on = self.makeTweak;
                 [sw addTarget:self action:@selector(toggleTweak:) forControlEvents:UIControlEventValueChanged];
                 cell.textLabel.text = TJString(@"option.makeTweak");
+                cell.imageView.image = [UIImage systemImageNamed:@"wrench.and.screwdriver.fill"];
             } else {
                 sw.on = self.rootless;
                 [sw addTarget:self action:@selector(toggleRootless:) forControlEvents:UIControlEventValueChanged];
                 cell.textLabel.text = TJString(@"option.rootless");
+                cell.imageView.image = [UIImage systemImageNamed:@"folder.fill"];
             }
             cell.accessoryView = sw;
             break;
         }
-        case TJSectionStart: {
-            cell.textLabel.text = self.running ? TJString(@"start.running") : TJString(@"start");
-            cell.textLabel.textAlignment = NSTextAlignmentCenter;
-            cell.textLabel.font = [UIFont boldSystemFontOfSize:17];
-            BOOL ready = !(self.running || self.files.count == 0);
-            cell.textLabel.textColor = ready ? UIColor.whiteColor : UIColor.secondaryLabelColor;
-            cell.backgroundColor = ready ? self.view.tintColor : UIColor.tertiarySystemFillColor;
-            break;
-        }
+        case TJSectionStart:
+            break;   // handled by TJStartCell above
         case TJSectionLog: {
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
             if (self.log.count == 0) {
                 cell.textLabel.text = TJString(@"log.empty");
                 cell.textLabel.textColor = UIColor.secondaryLabelColor;
@@ -276,6 +452,9 @@ typedef NS_ENUM(NSInteger, TJSection) {
         }
         case TJSectionOutput: {
             if (self.outputs.count == 0) {
+                cell.selectionStyle = UITableViewCellSelectionStyleNone;
+                cell.imageView.image = [UIImage systemImageNamed:@"tray"];
+                cell.imageView.tintColor = UIColor.tertiaryLabelColor;
                 cell.textLabel.text = TJString(@"output.hint");
                 cell.textLabel.font = [UIFont systemFontOfSize:13];
                 cell.textLabel.textColor = UIColor.secondaryLabelColor;
@@ -295,9 +474,7 @@ typedef NS_ENUM(NSInteger, TJSection) {
         if (indexPath.row == 0) {
             [self pickFiles];
         } else if (indexPath.row == (NSInteger)self.files.count + 1) {
-            [self.files removeAllObjects];
-            [self.fileKinds removeAllObjects];
-            [self.fileSizes removeAllObjects];
+            [self clearFiles];
             [self reload];
         }
     } else if (indexPath.section == TJSectionStart) {
@@ -369,19 +546,24 @@ typedef NS_ENUM(NSInteger, TJSection) {
     [self addURLs:urls replace:YES];
 }
 
+// Releases the security-scoped access taken in addURLs and empties the file lists.
+// Must be called on the main thread.
+- (void)clearFiles {
+    for (NSURL *u in self.files) [u stopAccessingSecurityScopedResource];
+    [self.files removeAllObjects];
+    [self.fileKinds removeAllObjects];
+    [self.fileSizes removeAllObjects];
+}
+
 // Also used when another app (Filza, Files, Sileo share sheet) opens a file in TranslateJB.
 - (void)addURLs:(NSArray<NSURL *> *)urls replace:(BOOL)replace {
-    if (replace) {
-        [self.files removeAllObjects];
-        [self.fileKinds removeAllObjects];
-        [self.fileSizes removeAllObjects];
-    }
+    if (replace) [self clearFiles];
     for (NSURL *u in urls) {
-        [u startAccessingSecurityScopedResource];
-        if ([self.files containsObject:u]) continue;
+        if ([self.files containsObject:u]) continue;   // check first: no access taken for duplicates
+        BOOL scoped = [u startAccessingSecurityScopedResource];
         // Decided from the content, so "postrm" or a Mach-O named "Debs" are accepted.
         NSFileHandle *fh = [NSFileHandle fileHandleForReadingFromURL:u error:nil];
-        NSData *head = [fh readDataOfLength:512];
+        NSData *head = fh ? [fh readDataOfLength:512] : nil;
         [fh closeFile];
         TJKind pk = TJDetectKind(u.lastPathComponent, head);
         if (head.length && TJKindIsSupported(pk)) {
@@ -391,6 +573,11 @@ typedef NS_ENUM(NSInteger, TJSection) {
             [u getResourceValue:&sz forKey:NSURLFileSizeKey error:nil];
             [self.fileSizes addObject:[NSByteCountFormatter stringFromByteCount:sz.longLongValue
                                                                      countStyle:NSByteCountFormatterCountStyleFile]];
+        } else {
+            // Rejected: release the access right away and say why in the log.
+            if (scoped) [u stopAccessingSecurityScopedResource];
+            [self.log addObject:[NSString stringWithFormat:@"[skipped] %@ (%@)", u.lastPathComponent,
+                                 head.length ? @"unsupported file type" : @"unreadable or empty"]];
         }
     }
     [self reload];
@@ -408,6 +595,15 @@ typedef NS_ENUM(NSInteger, TJSection) {
 - (void)appendOutput:(NSString *)name {
     dispatch_async(dispatch_get_main_queue(), ^{
         [self.outputs addObject:name];
+    });
+}
+
+// Always resolves self.progressView on the main thread at execution time, so a header
+// rebuilt meanwhile (e.g. language change) is never missed.
+- (void)setProgress:(float)p animated:(BOOL)animated {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.progressView.hidden = NO;
+        [self.progressView setProgress:p animated:animated];
     });
 }
 
@@ -440,15 +636,15 @@ typedef NS_ENUM(NSInteger, TJSection) {
         NSURL *outDir = [docs URLByAppendingPathComponent:@"Translated" isDirectory:YES];
         [[NSFileManager defaultManager] createDirectoryAtURL:outDir withIntermediateDirectories:YES attributes:nil error:nil];
 
-        self.outDirURL = outDir;
+        // outDirURL is read on the main thread (share sheet), so it is written there too.
         dispatch_async(dispatch_get_main_queue(), ^{
-            self.progressView.hidden = NO;
-            self.progressView.progress = 0;
+            self.outDirURL = outDir;
         });
+        [self setProgress:0 animated:NO];
         for (NSUInteger i = 0; i < list.count; i++) {
             NSURL *src = list[i];
             float frac = (float)i / (float)list.count;
-            dispatch_async(dispatch_get_main_queue(), ^{ [self.progressView setProgress:frac animated:YES]; });
+            [self setProgress:frac animated:YES];
             [self appendLog:[NSString stringWithFormat:@"[%lu/%lu] %@", (unsigned long)(i + 1),
                              (unsigned long)list.count, src.lastPathComponent]];
             NSError *err = nil;
@@ -532,6 +728,7 @@ typedef NS_ENUM(NSInteger, TJSection) {
 
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
+    for (NSURL *u in _files) [u stopAccessingSecurityScopedResource];
 }
 
 @end
