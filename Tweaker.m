@@ -372,4 +372,68 @@ static NSData *TJLoadHookDylib(void) {
     return [NSPropertyListSerialization dataWithPropertyList:map format:NSPropertyListXMLFormat_v1_0 options:0 error:nil];
 }
 
+
+static BOOL TJScannable(NSString *disk, NSString *lower) {
+    NSString *ext = lower.pathExtension;
+    if ([ext isEqualToString:@"plist"] || [ext isEqualToString:@"strings"] || [ext isEqualToString:@"dylib"]) return YES;
+    if (ext.length) return NO;
+    NSFileHandle *h = [NSFileHandle fileHandleForReadingAtPath:disk];
+    NSData *head = [h readDataOfLength:4];
+    [h closeFile];
+    if (head.length < 4) return NO;
+    uint32_t m; memcpy(&m, head.bytes, 4);
+    return m == 0xfeedfacf || m == 0xcffaedfe || m == 0xcafebabe || m == 0xbebafeca;
+}
+
++ (NSDictionary *)mapForInstalledPaths:(NSArray<NSString *> *)rels root:(NSString *)root
+                            translator:(Translator *)t toArabic:(BOOL)arabic
+                                   log:(void (^)(NSString *))log error:(NSError **)error {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSMutableOrderedSet *strings = [NSMutableOrderedSet orderedSet];
+    NSDictionary *filter = nil;
+    BOOL prefs = NO;
+    for (NSString *rel in rels) {
+        @autoreleasepool {
+            NSString *disk = [root stringByAppendingString:rel];
+            BOOL isDir = NO;
+            if (![fm fileExistsAtPath:disk isDirectory:&isDir] || isDir) continue;
+            NSString *lower = rel.lowercaseString;
+            if ([lower containsString:@"library/preferencebundles/"] || [lower containsString:@"library/preferenceloader/"]) prefs = YES;
+            if (!TJScannable(disk, lower)) continue;
+            unsigned long long size = [[fm attributesOfItemAtPath:disk error:nil] fileSize];
+            if (size == 0 || size > 60ull * 1024 * 1024) continue;
+            NSData *data = [NSData dataWithContentsOfFile:disk options:NSDataReadingMappedIfSafe error:nil];
+            if (!data) continue;
+            if ([lower containsString:@"library/mobilesubstrate/dynamiclibraries/"] && [lower hasSuffix:@".plist"]) {
+                NSDictionary *p = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:nil];
+                if ([p[@"Filter"] isKindOfClass:[NSDictionary class]]) TJMergeFilter(&filter, p[@"Filter"]);
+                continue;
+            }
+            if ([lower containsString:@"applications/"] && [lower hasSuffix:@".app/info.plist"]) {
+                NSDictionary *info = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:nil];
+                NSString *bid = info[@"CFBundleIdentifier"];
+                if (bid.length) TJMergeFilter(&filter, @{@"Bundles": @[bid]});
+            }
+            TJCollectFile(rel, data, strings);
+        }
+    }
+    if (log) log([NSString stringWithFormat:@"  found %lu Chinese strings", (unsigned long)strings.count]);
+    if (strings.count == 0) {
+        if (error) *error = TJTErr(@"no Chinese text found in this package");
+        return nil;
+    }
+    [t prefetch:strings.array toArabic:arabic];
+    NSMutableDictionary *map = [NSMutableDictionary dictionary];
+    for (NSString *zh in strings) {
+        if (t.cancelled || t.quotaExceeded) break;
+        NSString *tr = [Translator sanitize:[t translateText:zh toArabic:arabic] ?: @""];
+        if (tr.length && ![tr isEqualToString:zh]) map[zh] = tr;
+    }
+    if (map.count == 0) {
+        if (error) *error = TJTErr(@"nothing was translated (all translation services are used up or offline)");
+        return nil;
+    }
+    return @{@"map": map, @"filter": filter ?: @{}, @"prefs": @(prefs), @"found": @(strings.count)};
+}
+
 @end

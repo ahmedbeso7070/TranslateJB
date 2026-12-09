@@ -17,3 +17,6 @@ On a device or Mac with the roothide fork of Theos:
 
 GitHub Actions (`.github/workflows/build.yml`) builds the `.deb` on every push; download it from the
 run's *Artifacts*. Pushing a tag such as `v0.1.0` also attaches it to a GitHub Release.
+
+## Installed tweaks (global engine)
+Open the box icon → pick an installed tweak → translate to English/Arabic. A per-package JSON dictionary is written to `Library/TranslateJB/Dictionaries`; the single `TJHook` engine loads it in the target app (relaunch it). No `.deb` generation needed.

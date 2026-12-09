@@ -323,27 +323,64 @@ static void TJInstall(void) {
     }
 }
 
+// Global mode (no "<name>.map.plist" next to the dylib): the engine installed once by TranslateJB.
+// <root>/Library/TranslateJB/index.json maps a bundle id (or "exe:<process>") to package ids and
+// Dictionaries/<id>.json holds each package's {"map": {zh: translation}}. TranslateJB writes both.
+static BOOL TJLoadGlobal(NSString *dylibPath, NSMutableDictionary *out) {
+    NSString *lib = [[dylibPath stringByDeletingLastPathComponent] stringByDeletingLastPathComponent];
+    NSString *dir = [lib stringByAppendingPathComponent:@"TranslateJB"];
+    NSData *idx = [NSData dataWithContentsOfFile:[dir stringByAppendingPathComponent:@"index.json"]];
+    NSDictionary *index = idx ? [NSJSONSerialization JSONObjectWithData:idx options:0 error:nil] : nil;
+    if (![index isKindOfClass:[NSDictionary class]]) return NO;
+    NSMutableOrderedSet *pkgs = [NSMutableOrderedSet orderedSet];
+    NSString *bid = [[NSBundle mainBundle] bundleIdentifier] ?: @"";
+    NSString *exe = [[NSProcessInfo processInfo] processName] ?: @"";
+    for (NSString *k in @[bid, [@"exe:" stringByAppendingString:exe]]) {
+        id v = index[k];
+        if ([v isKindOfClass:[NSArray class]]) [pkgs addObjectsFromArray:v];
+    }
+    for (NSString *pkg in pkgs) {
+        if (![pkg isKindOfClass:[NSString class]] || [pkg containsString:@"/"]) continue;
+        NSString *f = [[dir stringByAppendingPathComponent:@"Dictionaries"] stringByAppendingPathComponent:[pkg stringByAppendingString:@".json"]];
+        NSData *dd = [NSData dataWithContentsOfFile:f];
+        NSDictionary *pj = dd ? [NSJSONSerialization JSONObjectWithData:dd options:0 error:nil] : nil;
+        NSDictionary *m = [pj isKindOfClass:[NSDictionary class]] ? pj[@"map"] : nil;
+        if (![m isKindOfClass:[NSDictionary class]]) continue;
+        for (id k in m) {
+            id v = m[k];
+            if ([k isKindOfClass:[NSString class]] && [v isKindOfClass:[NSString class]] && [k length]) out[k] = v;
+        }
+    }
+    return out.count > 0;
+}
+
 __attribute__((constructor)) static void TJInit(void) {
     @autoreleasepool {
         Dl_info info;
         if (!dladdr((void *)&TJInit, &info) || !info.dli_fname) return;
         NSString *path = [NSString stringWithUTF8String:info.dli_fname];
-        NSString *mapPath = [[path stringByDeletingPathExtension] stringByAppendingString:@".map.plist"];
         NSString *base = [path stringByDeletingPathExtension];
-        NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:mapPath];
-        if (![d isKindOfClass:[NSDictionary class]] || d.count == 0) return;
-        NSMutableDictionary *clean = [NSMutableDictionary dictionary];
-        NSDictionary *extra = [NSDictionary dictionaryWithContentsOfFile:[base stringByAppendingString:@".extra.plist"]];
-        for (NSDictionary *src in @[d, [extra isKindOfClass:[NSDictionary class]] ? extra : @{}]) {
-            for (id k in src) {
-                id v = src[k];
-                if ([k isKindOfClass:[NSString class]] && [v isKindOfClass:[NSString class]] && [k length])
-                    clean[k] = v;
-            }
-        }
+        NSString *mapPath = [base stringByAppendingString:@".map.plist"];
         NSFileManager *fm = [NSFileManager defaultManager];
-        gSwiftUI = [fm fileExistsAtPath:[base stringByAppendingString:@".swiftui"]];
-        gLearn = [fm fileExistsAtPath:[base stringByAppendingString:@".learn"]];
+        NSMutableDictionary *clean = [NSMutableDictionary dictionary];
+        NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:mapPath];
+        NSDictionary *extra = nil;
+        if ([d isKindOfClass:[NSDictionary class]] && d.count > 0) {
+            // per-package mode: <name>.map.plist (+ optional .extra.plist) next to the dylib
+            extra = [NSDictionary dictionaryWithContentsOfFile:[base stringByAppendingString:@".extra.plist"]];
+            for (NSDictionary *src in @[d, [extra isKindOfClass:[NSDictionary class]] ? extra : @{}]) {
+                for (id k in src) {
+                    id v = src[k];
+                    if ([k isKindOfClass:[NSString class]] && [v isKindOfClass:[NSString class]] && [k length])
+                        clean[k] = v;
+                }
+            }
+            gSwiftUI = [fm fileExistsAtPath:[base stringByAppendingString:@".swiftui"]];
+            gLearn = [fm fileExistsAtPath:[base stringByAppendingString:@".learn"]];
+        } else {
+            if (!TJLoadGlobal(path, clean)) return;     // nothing enabled for this process: do nothing
+            gSwiftUI = YES;
+        }
         if (gLearn) {
             NSString *file = [[base lastPathComponent] stringByAppendingString:@".missed.txt"];
             NSMutableArray *paths = [NSMutableArray array];

@@ -24,4 +24,14 @@
                                log:(void (^)(NSString *))log
                      installedPath:(NSString **)installed
                              error:(NSError **)error;
+
+// Installed package: `rels` are the paths dpkg lists (e.g. "/Library/MobileSubstrate/..."), `root` the
+// jbroot prefix. Returns @{@"map": zh->translation, @"filter": Substrate Filter dict, @"prefs": BOOL,
+// @"found": count} or nil (see error).
++ (NSDictionary *)mapForInstalledPaths:(NSArray<NSString *> *)rels
+                                  root:(NSString *)root
+                            translator:(Translator *)t
+                              toArabic:(BOOL)arabic
+                                   log:(void (^)(NSString *))log
+                                 error:(NSError **)error;
 @end

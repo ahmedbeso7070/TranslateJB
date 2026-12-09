@@ -1,1 +1,1 @@
-{ Filter = { Bundles = ( "com.local.translatejb.never-matches" ); }; }
+{ Filter = { Bundles = ( "com.apple.UIKit" ); }; }

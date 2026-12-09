@@ -1,5 +1,6 @@
 #import "RootViewController.h"
 #import "SettingsViewController.h"
+#import "PackagesViewController.h"
 #import "Localization.h"
 #import "Appearance.h"
 #import "Translator.h"
@@ -151,7 +152,11 @@ typedef NS_ENUM(NSInteger, TJSection) {
                                                                 style:UIBarButtonItemStylePlain
                                                                target:self
                                                                action:@selector(copyWholeLog)];
-    self.navigationItem.rightBarButtonItems = @[gear, copyLog];
+    UIBarButtonItem *pk = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"shippingbox"]
+                                                           style:UIBarButtonItemStylePlain
+                                                          target:self
+                                                          action:@selector(openPackages)];
+    self.navigationItem.rightBarButtonItems = @[gear, pk, copyLog];
     self.tableView.separatorInset = UIEdgeInsetsMake(0, 16, 0, 0);
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(languageChanged)
@@ -489,6 +494,10 @@ typedef NS_ENUM(NSInteger, TJSection) {
 }
 
 #pragma mark - Actions
+
+- (void)openPackages {
+    [self.navigationController pushViewController:[PackagesViewController new] animated:YES];
+}
 
 - (void)openSettings {
     [self.navigationController pushViewController:[SettingsViewController new] animated:YES];
