@@ -79,7 +79,7 @@ static NSError *ESErr(NSString *m) { return [NSError errorWithDomain:@"EngineSto
     NSString *dict = [[self dir] stringByAppendingPathComponent:@"Dictionaries"];
     [fm createDirectoryAtPath:dict withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions: @0777} error:nil];
     if (![fm isWritableFileAtPath:dict]) {
-        if (error) *error = ESErr(@"cannot write to Library/TranslateJB - reinstall TranslateJB");
+        if (error) *error = ESErr([@"cannot write to " stringByAppendingString:dict]);
         return NO;
     }
     NSString *list = [NSString stringWithContentsOfFile:

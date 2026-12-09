@@ -326,7 +326,7 @@ typedef NS_ENUM(NSInteger, TJSection) {
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     switch (section) {
-        case TJSectionFiles:   return TJString(@"section.files");
+        case TJSectionFiles:   return self.files.count ? TJString(@"section.files") : nil;
         case TJSectionOptions: return TJString(@"section.options");
         case TJSectionLog:     return TJString(@"section.log");
         case TJSectionOutput:  return TJString(@"section.output");
@@ -336,7 +336,7 @@ typedef NS_ENUM(NSInteger, TJSection) {
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch (section) {
-        case TJSectionFiles:   return 1 + self.files.count + (self.files.count ? 1 : 0);
+        case TJSectionFiles:   return self.files.count ? self.files.count + 1 : 0;
         case TJSectionOptions: return self.makeTweak ? 3 : 2;
         case TJSectionStart:   return 1;
         case TJSectionLog:     return MAX((NSInteger)self.log.count, 1);
@@ -346,11 +346,11 @@ typedef NS_ENUM(NSInteger, TJSection) {
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (indexPath.section == TJSectionFiles && indexPath.row >= 1 &&
-        indexPath.row <= (NSInteger)self.files.count && (NSUInteger)indexPath.row <= self.fileKinds.count) {
+    if (indexPath.section == TJSectionFiles &&
+        indexPath.row < (NSInteger)self.files.count && (NSUInteger)indexPath.row < self.fileKinds.count) {
         UITableViewCell *fc = [tableView dequeueReusableCellWithIdentifier:@"file"];
         if (!fc) fc = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"file"];
-        NSInteger i = indexPath.row - 1;
+        NSInteger i = indexPath.row;
         TJKind k = (TJKind)self.fileKinds[i].integerValue;
         fc.textLabel.text = self.files[i].lastPathComponent;
         fc.textLabel.font = [UIFont monospacedSystemFontOfSize:14 weight:UIFontWeightMedium];
@@ -403,20 +403,10 @@ typedef NS_ENUM(NSInteger, TJSection) {
 
     switch (indexPath.section) {
         case TJSectionFiles: {
-            if (indexPath.row == 0) {
-                cell.textLabel.text = TJString(@"files.pick");
-                cell.textLabel.textColor = self.view.tintColor;
-                cell.textLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
-                cell.imageView.image = [UIImage systemImageNamed:@"plus.circle.fill"];
-            } else if (indexPath.row <= (NSInteger)self.files.count) {
-                cell.textLabel.text = self.files[indexPath.row - 1].lastPathComponent;
-                cell.textLabel.font = [UIFont monospacedSystemFontOfSize:14 weight:UIFontWeightRegular];
-            } else {
-                cell.textLabel.text = TJString(@"files.clear");
-                cell.textLabel.textColor = UIColor.systemRedColor;
-                cell.imageView.image = [UIImage systemImageNamed:@"trash"];
-                cell.imageView.tintColor = UIColor.systemRedColor;
-            }
+            cell.textLabel.text = TJString(@"files.clear");
+            cell.textLabel.textColor = UIColor.systemRedColor;
+            cell.imageView.image = [UIImage systemImageNamed:@"trash"];
+            cell.imageView.tintColor = UIColor.systemRedColor;
             break;
         }
         case TJSectionOptions: {
@@ -476,9 +466,7 @@ typedef NS_ENUM(NSInteger, TJSection) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (indexPath.section == TJSectionFiles) {
-        if (indexPath.row == 0) {
-            [self pickFiles];
-        } else if (indexPath.row == (NSInteger)self.files.count + 1) {
+        if (indexPath.row == (NSInteger)self.files.count) {
             [self clearFiles];
             [self reload];
         }

@@ -1,0 +1,6 @@
+#!/bin/sh
+for D in "$(jbroot /Library/TranslateJB 2>/dev/null)" /var/jb/Library/TranslateJB /Library/TranslateJB; do
+  [ -n "$D" ] || continue
+  mkdir -p "$D/Dictionaries" 2>/dev/null && chmod -R 777 "$D" 2>/dev/null
+done
+exit 0
